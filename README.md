@@ -109,3 +109,70 @@ docs/                        tài liệu
 | Không khởi động được, log có `ORA-01017` / `ORA-12154` / `IO Error` | Sai user / mật khẩu / URL trong `base-config-local.properties`, hoặc chưa tạo file này |
 | Gọi API nhận `401` | Chưa gắn token, token hết hạn, hoặc `keycloak.*` không đúng realm cấp token |
 | Gọi API nhận `ORA-00942: table or view does not exist` | Chưa chạy script trong `scripts/db/` bằng user `demo_dev` |
+
+---
+
+## Bài tập Quản lý kho (`com.viettel.erp.inventory`)
+
+### 1. Khởi tạo Database Oracle
+
+Chạy tuần tự 2 script bằng user ứng dụng (ví dụ `demo_dev`):
+
+1. `scripts/db/23122026_1_inventory_schema.sql`: tạo 5 bảng (`WAREHOUSE`, `PRODUCT`, `STOCK`, `STOCK_TRANS`, `STOCK_TRANS_DETAIL`), 5 sequence, index cho mọi cột FK mềm (không tạo `FOREIGN KEY` trên DB), `COMMENT` rõ đích FK mềm, `CHECK (QUANTITY >= 0)` trên `STOCK`, và unique constraints.
+2. `scripts/db/23122026_2_inventory_seed_data.sql`: sinh dữ liệu mẫu (3 kho `K01`..`K03`, 200 sản phẩm `SP001`..`SP200`, 2.000 phiếu rải trong 6 tháng gần nhất gồm `IMPORT` / `EXPORT` / `TRANSFER`), đảm bảo `STOCK.QUANTITY` khớp 100% với các phiếu `CONFIRMED`.
+
+### 2. Danh sách API (sau context path `/v1/base`)
+
+| Method | Endpoint | Chức năng |
+|---|---|---|
+| POST / GET / PUT / DELETE | `/api/v1/warehouses` (`/{code}`) | CRUD danh mục kho, xóa mềm `INACTIVE`, optimistic locking bằng `version` |
+| POST / GET / PUT / DELETE | `/api/v1/products` (`/{code}`) | CRUD danh mục sản phẩm, xóa mềm `INACTIVE`, optimistic locking bằng `version` |
+| POST | `/api/v1/stock-trans` | Tạo phiếu nháp (`DRAFT`) gồm `IMPORT` / `EXPORT` / `TRANSFER` (1..100 dòng) |
+| PUT | `/api/v1/stock-trans/{code}` | Sửa phiếu (chỉ khi `DRAFT`), thay toàn bộ danh sách dòng |
+| POST | `/api/v1/stock-trans/{code}/confirm` | Xác nhận phiếu (2 implementation: `PessimisticStockTransConfirmService` `@Primary`, `OptimisticStockTransConfirmService`) |
+| POST | `/api/v1/stock-trans/{code}/cancel` | Hủy phiếu (hoàn tồn kho nếu `CONFIRMED`, chặn nếu làm tồn âm) |
+| GET | `/api/v1/stock-trans/{code}` | Xem chi tiết phiếu kèm các dòng |
+| GET | `/api/v1/stock-trans` | Tra cứu danh sách phiếu (khoảng ngày ≤ 31 ngày, phân trang ≤ 100) |
+| GET | `/api/v1/stocks` | Tra cứu tồn kho hiện tại (mặc định chỉ lấy tồn > 0, phân trang ≤ 100) |
+| GET | `/api/v1/stocks/card` | Thẻ kho (≤ 3 tháng), `balanceAfter` tính bằng SQL window function `SUM(...) OVER (ORDER BY ...)` |
+
+Chuẩn mã lỗi HTTP: `400` sai dữ liệu (kèm danh sách trường lỗi trong `content`), `404` không tìm thấy, `409` trùng mã hoặc xung đột `version` / timeout khóa, `422` vi phạm nghiệp vụ (thiếu tồn, trạng thái không hợp lệ, còn tồn kho/phiếu DRAFT khi vô hiệu hóa).
+
+### 3. Giải thích cơ chế `@Transactional` (xem test `TransactionalPitfallDemoTest`)
+
+1. **Vì sao gọi nội bộ cùng class (*self-invocation*) không có tác dụng?**
+   - Spring triển khai `@Transactional` bằng **AOP proxy** bao quanh bean. Transaction chỉ được mở/commit/rollback khi lời gọi đi **từ bean bên ngoài qua proxy** vào method `@Transactional`.
+   - Khi method A gọi trực tiếp `this.methodB()` trong cùng class, lời gọi bỏ qua proxy nên interceptor của `@Transactional` không chạy (không mở transaction mới, không rollback khi có lỗi).
+   - **Cách khắc phục trong project:** tách phần cần mở transaction mới sang bean riêng (`StockTransConfirmTxExecutor`), nhờ đó vòng lặp retry của `OptimisticStockTransConfirmService` luôn chạy ngoài transaction và mỗi lần thử lại là một transaction độc lập.
+
+2. **Vì sao *checked exception* mặc định không rollback?**
+   - Theo thiết kế mặc định của Spring (`DefaultTransactionAttribute.rollbackOn`), `@Transactional` chỉ tự động rollback với **unchecked exception** (`RuntimeException` và `Error`), còn **checked exception** (kế thừa trực tiếp `Exception`) được xem là lỗi nghiệp vụ có thể dự đoán nên transaction vẫn **commit**.
+   - **Cách khắc phục:** khai báo rõ `@Transactional(rollbackFor = Exception.class)` (hoặc ném `BusinessException` kế thừa `RuntimeException` như đang dùng trong toàn project).
+
+### 4. So sánh xử lý đồng thời: Optimistic vs Pessimistic Locking
+
+Kịch bản thực nghiệm (`StockTransConcurrencyIntegrationTest`, chạy trên H2 `MODE=Oracle` qua `ExecutorService` 20 threads cùng xác nhận 20 phiếu xuất, mỗi phiếu xuất `8` sản phẩm từ tồn đầu `100` — tối đa `12` phiếu được phép thành công, tồn cuối mong đợi = `4`):
+
+| Cơ chế | Số phiếu thành công | Số phiếu thất bại | Thời gian chạy | Tồn cuối | Kiểm tra `100 - 8 × thành công = tồn cuối` |
+|---|---:|---:|---:|---:|---|
+| **Pessimistic** (`SELECT ... FOR UPDATE`, lock timeout 5s) | 12 | 8 | 28 ms | 4 | Đạt (`100 - 96 = 4`) |
+| **Optimistic** (`@Version`, retry tối đa 3 lần) | 12 | 8 | 64 ms | 4 | Đạt (`100 - 96 = 4`) |
+
+Cả hai đều khóa/xử lý theo thứ tự cố định `(WAREHOUSE_ID, PRODUCT_ID)` tăng dần để tránh deadlock (kể cả khi 2 phiếu chuyển kho ngược chiều `K01 → K02` và `K02 → K01` chạy đồng thời).
+
+**Khi nào nên chọn cách nào:**
+
+- **Optimistic Locking (`@Version`):** phù hợp khi **tỉ lệ xung đột thấp** (nhiều sản phẩm khác nhau, đọc nhiều ghi ít), cần thông lượng cao và không muốn giữ row lock trên DB lâu. Khi xung đột cao, các luồng phải retry nhiều lần (tốn thêm thời gian và CPU) hoặc trả `409 Conflict` cho client.
+- **Pessimistic Locking (`SELECT ... FOR UPDATE`):** phù hợp khi **xung đột cao trên cùng một bản ghi** (hot SKU, flash sale, kho trung tâm ít mã hàng bán chạy), cần đảm bảo thứ tự xử lý tuần tự và trả ngay lý do nghiệp vụ (thiếu hàng) thay vì lỗi retry/409. Cần luôn **sắp xếp thứ tự khóa cố định** và **đặt lock timeout** để tránh deadlock và treo kết nối.
+
+### 5. Chạy bộ kiểm thử
+
+```powershell
+# Chạy toàn bộ unit test (không cần DB)
+.\mvnw.cmd test
+
+# Chạy thêm integration / concurrency / transfer / đối chiếu thẻ kho trực tiếp trên Oracle DB
+.\mvnw.cmd test -Doracle.it=true
+```
+
+*(Lưu ý: các test Oracle IT sẽ xóa sạch dữ liệu bảng `WAREHOUSE`, `PRODUCT`, `STOCK`, `STOCK_TRANS`, `STOCK_TRANS_DETAIL` trước mỗi test case — chỉ chạy `-Doracle.it=true` trên schema test riêng.)*
