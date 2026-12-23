@@ -1,0 +1,47 @@
+server:
+  port: 8080
+  servlet:
+    context-path: /v1/base/
+  shutdown: graceful
+
+spring:
+  application:
+    name: base-service
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  jpa:
+    # Kết nối DB chỉ được giữ trong phạm vi transaction của tầng service, không kéo dài tới lúc trả response
+    open-in-view: false
+  config:
+    # File sau ghi đè file trước. base-config-local.properties là file riêng của từng máy (không commit),
+    # chứa thông tin kết nối thật - tạo từ base-config-local.properties.example.
+    import:
+      - "classpath:config/base-config-oracle.properties"
+      - "classpath:config/base-config-keycloak.properties"
+      - "classpath:config/base-config-security-rules.yml"
+      - "optional:classpath:config/base-config-local.properties"
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # jwk-set-uri: nơi lấy public key để kiểm chữ ký token. issuer-uri: token phải do đúng realm này cấp.
+          # keycloak.issuer-uri chỉ cần đặt khi URL trong claim "iss" của token khác URL backend gọi tới Keycloak.
+          issuer-uri: ${keycloak.issuer-uri:${keycloak.auth-server-url}/realms/${keycloak.realm}}
+          jwk-set-uri: ${keycloak.auth-server-url}/realms/${keycloak.realm}/protocol/openid-connect/certs
+
+# Tiền tố của nhóm key datasource / JPA (xem DatasourceErpConfig)
+config-prefix:
+  erp-database: base-service
+
+springdoc:
+  api-docs:
+    enabled: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: when_authorized

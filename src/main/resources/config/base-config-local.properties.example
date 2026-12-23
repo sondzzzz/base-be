@@ -1,0 +1,12 @@
+# Copy file này thành base-config-local.properties (cùng thư mục) rồi điền giá trị được cấp.
+# base-config-local.properties đã nằm trong .gitignore: không commit mật khẩu lên git.
+
+# Oracle
+base-service.spring.datasource.url=jdbc:oracle:thin:@<DB_HOST>:<DB_PORT>/<DB_SERVICE_NAME>
+base-service.spring.datasource.username=demo_dev
+base-service.spring.datasource.password=<DB_PASSWORD>
+
+# Keycloak
+keycloak.auth-server-url=https://<KEYCLOAK_HOST>
+keycloak.realm=<KEYCLOAK_REALM>
+keycloak.resource=<KEYCLOAK_CLIENT_ID>

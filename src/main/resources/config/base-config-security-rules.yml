@@ -1,0 +1,24 @@
+# Phân quyền theo URL (đường dẫn tính sau context path /v1/base). Xét theo thứ tự từ trên xuống.
+# access: permitAll (không cần token) | authenticated (token hợp lệ) | hasRole (token có một trong các role)
+base-service:
+  security:
+    rules:
+      - patterns:
+          - "/swagger-ui/**"
+          - "/swagger-ui.html"
+          - "/v3/api-docs/**"
+          - "/webjars/**"
+          - "/actuator/health"
+        access: permitAll
+
+      # Ví dụ chặn một nhóm URL theo role Keycloak của client keycloak.resource:
+      # - patterns:
+      #     - "/api/admin/**"
+      #   access: hasRole
+      #   roles:
+      #     - admin
+
+    # URL không khớp rule nào ở trên
+    default-access: authenticated
+    default-roles:
+      - demo_normal
