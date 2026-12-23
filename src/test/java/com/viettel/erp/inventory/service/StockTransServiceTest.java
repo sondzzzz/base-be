@@ -3,8 +3,10 @@ package com.viettel.erp.inventory.service;
 import com.viettel.erp.common.exception.BusinessException;
 import com.viettel.erp.inventory.constant.MasterStatus;
 import com.viettel.erp.inventory.constant.StockTransStatus;
+import com.viettel.erp.inventory.dto.StockCardRequest;
 import com.viettel.erp.inventory.dto.StockTransCreateRequest;
 import com.viettel.erp.inventory.dto.StockTransLineRequest;
+import com.viettel.erp.inventory.dto.StockTransSearchRequest;
 import com.viettel.erp.inventory.dto.StockTransUpdateRequest;
 import com.viettel.erp.inventory.entity.Product;
 import com.viettel.erp.inventory.entity.StockTrans;
@@ -21,6 +23,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
@@ -45,6 +48,11 @@ class StockTransServiceTest {
     private StockTransConfirmTxExecutor txExecutor;
     @InjectMocks
     private StockTransService stockTransService;
+
+    @Mock
+    private WarehouseService warehouseService;
+    @Mock
+    private ProductService productService;
 
     @Test
     void create_khoInactive_tra422() {
@@ -122,6 +130,42 @@ class StockTransServiceTest {
                     assertThat(ex.getHttpStatus()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT);
                     assertThat(ex.getErrorCode()).isEqualTo("INVALID_STOCK_TRANS_STATUS");
                 });
+    }
+
+    @Test
+    void search_khoangNgayQua31Ngay_tra400() {
+        StockTransSearchRequest req = new StockTransSearchRequest();
+        req.setFromDate(LocalDate.now().minusDays(40));
+        req.setToDate(LocalDate.now());
+
+        assertThatThrownBy(() -> this.stockTransService.search(req))
+                .isInstanceOfSatisfying(BusinessException.class, ex ->
+                        assertThat(ex.getHttpStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+    }
+
+    @Test
+    void search_toDateLonHonHomNay_tra400() {
+        StockTransSearchRequest req = new StockTransSearchRequest();
+        req.setFromDate(LocalDate.now());
+        req.setToDate(LocalDate.now().plusDays(1));
+
+        assertThatThrownBy(() -> this.stockTransService.search(req))
+                .isInstanceOfSatisfying(BusinessException.class, ex ->
+                        assertThat(ex.getHttpStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+    }
+
+    @Test
+    void stockCard_khoangNgayQua3Thang_tra400() {
+        StockService stockService = new StockService(this.stockRepository, this.warehouseService, this.productService);
+        StockCardRequest req = new StockCardRequest();
+        req.setWarehouseCode("K01");
+        req.setProductCode("SP001");
+        req.setFromDate(LocalDate.now().minusMonths(4));
+        req.setToDate(LocalDate.now());
+
+        assertThatThrownBy(() -> stockService.getStockCard(req))
+                .isInstanceOfSatisfying(BusinessException.class, ex ->
+                        assertThat(ex.getHttpStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
     }
 
     private static <T> T any() {

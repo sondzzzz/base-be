@@ -1,9 +1,12 @@
 package com.viettel.erp.inventory.controller;
 
+import com.viettel.erp.common.web.response.PageResponse;
 import com.viettel.erp.common.web.response.ResponseData;
 import com.viettel.erp.common.web.response.ResponseDataConfiguration;
 import com.viettel.erp.inventory.dto.StockTransCreateRequest;
 import com.viettel.erp.inventory.dto.StockTransResponse;
+import com.viettel.erp.inventory.dto.StockTransSearchRequest;
+import com.viettel.erp.inventory.dto.StockTransSummaryResponse;
 import com.viettel.erp.inventory.dto.StockTransUpdateRequest;
 import com.viettel.erp.inventory.service.StockTransConfirmService;
 import com.viettel.erp.inventory.service.StockTransService;
@@ -11,6 +14,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -58,5 +62,12 @@ public class StockTransController {
     @GetMapping("/{code}")
     public ResponseEntity<ResponseData<StockTransResponse>> getByCode(@PathVariable String code) {
         return ResponseDataConfiguration.success(this.stockTransService.getByCode(code));
+    }
+
+    @Operation(summary = "Tra cứu danh sách phiếu theo khoảng ngày (≤ 31 ngày), loại, trạng thái, kho, SP")
+    @GetMapping
+    public ResponseEntity<ResponseData<PageResponse<StockTransSummaryResponse>>> search(
+            @Valid @ParameterObject StockTransSearchRequest request) {
+        return ResponseDataConfiguration.success(this.stockTransService.search(request));
     }
 }

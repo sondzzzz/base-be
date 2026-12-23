@@ -13,7 +13,7 @@ import org.springframework.stereotype.Repository;
 import java.util.Optional;
 
 @Repository
-public interface StockTransRepository extends JpaRepository<StockTrans, Long> {
+public interface StockTransRepository extends JpaRepository<StockTrans, Long>, StockTransCustomRepository {
 
     Optional<StockTrans> findByTransCode(String transCode);
 

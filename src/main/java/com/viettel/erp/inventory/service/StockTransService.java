@@ -1,6 +1,7 @@
 package com.viettel.erp.inventory.service;
 
 import com.viettel.erp.common.exception.BusinessException;
+import com.viettel.erp.common.web.response.PageResponse;
 import com.viettel.erp.inventory.constant.MasterStatus;
 import com.viettel.erp.inventory.constant.StockTransStatus;
 import com.viettel.erp.inventory.constant.StockTransType;
@@ -8,6 +9,8 @@ import com.viettel.erp.inventory.dto.InsufficientStockDTO;
 import com.viettel.erp.inventory.dto.StockTransCreateRequest;
 import com.viettel.erp.inventory.dto.StockTransLineRequest;
 import com.viettel.erp.inventory.dto.StockTransResponse;
+import com.viettel.erp.inventory.dto.StockTransSearchRequest;
+import com.viettel.erp.inventory.dto.StockTransSummaryResponse;
 import com.viettel.erp.inventory.dto.StockTransUpdateRequest;
 import com.viettel.erp.inventory.entity.Product;
 import com.viettel.erp.inventory.entity.Stock;
@@ -26,8 +29,10 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -41,7 +46,7 @@ import java.util.TreeSet;
 import java.util.UUID;
 
 /**
- * Nghiệp vụ lập, sửa và hủy phiếu kho (IMPORT, EXPORT, TRANSFER).
+ * Nghiệp vụ lập, sửa, hủy và tra cứu phiếu kho (IMPORT, EXPORT, TRANSFER).
  */
 @Slf4j
 @Service
@@ -135,6 +140,34 @@ public class StockTransService {
                         "Không tìm thấy phiếu " + normalized, HttpStatus.NOT_FOUND));
         List<StockTransDetail> details = this.stockTransDetailRepository.findByTransIdOrderByDetailIdAsc(trans.getTransId());
         return this.txExecutor.buildResponse(trans, details, null);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<StockTransSummaryResponse> search(StockTransSearchRequest request) {
+        LocalDate today = LocalDate.now();
+        if (request.getFromDate().isAfter(request.getToDate())) {
+            throw new BusinessException("VALIDATION_ERROR",
+                    "fromDate không được lớn hơn toDate", HttpStatus.BAD_REQUEST);
+        }
+        if (request.getToDate().isAfter(today)) {
+            throw new BusinessException("VALIDATION_ERROR",
+                    "toDate không được vượt quá ngày hôm nay", HttpStatus.BAD_REQUEST);
+        }
+        if (ChronoUnit.DAYS.between(request.getFromDate(), request.getToDate()) > 31) {
+            throw new BusinessException("VALIDATION_ERROR",
+                    "Khoảng ngày tra cứu danh sách phiếu tối đa 31 ngày", HttpStatus.BAD_REQUEST);
+        }
+        if (StringUtils.isNotBlank(request.getTransType())
+                && !StockTransType.isValid(request.getTransType().trim().toUpperCase())) {
+            throw new BusinessException("VALIDATION_ERROR",
+                    "Loại phiếu chỉ nhận IMPORT, EXPORT hoặc TRANSFER", HttpStatus.BAD_REQUEST);
+        }
+        if (StringUtils.isNotBlank(request.getStatus())
+                && !StockTransStatus.isValid(request.getStatus().trim().toUpperCase())) {
+            throw new BusinessException("VALIDATION_ERROR",
+                    "Trạng thái phiếu chỉ nhận DRAFT, CONFIRMED hoặc CANCELLED", HttpStatus.BAD_REQUEST);
+        }
+        return this.stockTransRepository.search(request);
     }
 
     @Transactional
