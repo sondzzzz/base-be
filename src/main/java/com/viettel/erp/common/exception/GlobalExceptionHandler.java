@@ -2,17 +2,23 @@ package com.viettel.erp.common.exception;
 
 import com.viettel.erp.common.web.response.ResponseData;
 import com.viettel.erp.common.web.response.ResponseDataConfiguration;
+import jakarta.persistence.LockTimeoutException;
+import jakarta.persistence.OptimisticLockException;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.context.MessageSourceResolvable;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.BindException;
 import org.springframework.validation.FieldError;
+import org.springframework.validation.ObjectError;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
@@ -24,7 +30,9 @@ import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 import tools.jackson.core.JacksonException;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Đổi mọi exception thành {@link ResponseData} để client luôn nhận cùng một dạng body.
@@ -35,6 +43,7 @@ import java.util.List;
 public class GlobalExceptionHandler {
 
     private static final String VALIDATION_ERROR = "VALIDATION_ERROR";
+    private static final HttpStatus UNPROCESSABLE = HttpStatus.valueOf(422);
 
     // ===== Lỗi nghiệp vụ =====
     @ExceptionHandler(BusinessException.class)
@@ -47,11 +56,15 @@ public class GlobalExceptionHandler {
         return ResponseDataConfiguration.error(ex.getHttpStatus(), ex.getErrorCode(), ex.getMessage(), ex.getContent());
     }
 
-    // ===== 400: validate body / tham số, trả message của lỗi đầu tiên (message khai báo trên DTO) =====
+    // ===== 400: validate body / tham số, trả message của lỗi đầu tiên kèm danh sách trường lỗi =====
     @ExceptionHandler({MethodArgumentNotValidException.class, BindException.class})
     public ResponseEntity<ResponseData<Object>> handleValidation(BindException ex) {
         log.warn("Validation error: {}", ex.getMessage());
-        return badRequest(firstMessage(ex.getBindingResult().getAllErrors()));
+        List<Map<String, String>> details = ex.getBindingResult().getAllErrors().stream()
+                .map(GlobalExceptionHandler::toErrorDetail)
+                .toList();
+        return ResponseDataConfiguration.error(HttpStatus.BAD_REQUEST, VALIDATION_ERROR,
+                firstMessage(ex.getBindingResult().getAllErrors()), details);
     }
 
     @ExceptionHandler(HandlerMethodValidationException.class)
@@ -63,11 +76,14 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ConstraintViolationException.class)
     public ResponseEntity<ResponseData<Object>> handleConstraint(ConstraintViolationException ex) {
         log.warn("Constraint violation: {}", ex.getMessage());
+        List<Map<String, String>> details = ex.getConstraintViolations().stream()
+                .map(GlobalExceptionHandler::toViolationDetail)
+                .toList();
         String message = ex.getConstraintViolations().stream()
                 .map(ConstraintViolation::getMessage)
                 .filter(StringUtils::isNotBlank)
                 .findFirst().orElse("Dữ liệu gửi lên không hợp lệ");
-        return badRequest(message);
+        return ResponseDataConfiguration.error(HttpStatus.BAD_REQUEST, VALIDATION_ERROR, message, details);
     }
 
     // ===== 400: body không đọc được (JSON hỏng / sai kiểu / thiếu body) =====
@@ -115,6 +131,33 @@ public class GlobalExceptionHandler {
                 "Đường dẫn không hỗ trợ phương thức " + ex.getMethod());
     }
 
+    // ===== 409: xung đột version (optimistic locking) / timeout lock / trùng dữ liệu =====
+    @ExceptionHandler({ObjectOptimisticLockingFailureException.class, OptimisticLockException.class})
+    public ResponseEntity<ResponseData<Object>> handleOptimisticLock(Exception ex) {
+        log.warn("Optimistic lock conflict: {}", ex.getMessage());
+        return ResponseDataConfiguration.error(HttpStatus.CONFLICT, "OPTIMISTIC_LOCK_CONFLICT",
+                "Dữ liệu đã được người khác cập nhật trước đó, vui lòng tải lại và thử lại");
+    }
+
+    @ExceptionHandler({PessimisticLockingFailureException.class, LockTimeoutException.class})
+    public ResponseEntity<ResponseData<Object>> handlePessimisticLock(Exception ex) {
+        log.warn("Lock timeout / pessimistic lock failure: {}", ex.getMessage());
+        return ResponseDataConfiguration.error(HttpStatus.CONFLICT, "LOCK_TIMEOUT",
+                "Tài nguyên đang bị khóa bởi giao dịch khác, vui lòng thử lại sau");
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ResponseData<Object>> handleDataIntegrity(DataIntegrityViolationException ex) {
+        String detail = ex.getMostSpecificCause() != null ? ex.getMostSpecificCause().getMessage() : ex.getMessage();
+        log.warn("Data integrity violation: {}", detail);
+        if (detail != null && (detail.contains("STOCK_CK_QUANTITY_NON_NEG") || detail.contains("ORA-02290"))) {
+            return ResponseDataConfiguration.error(UNPROCESSABLE, "INSUFFICIENT_STOCK",
+                    "Tồn kho không đủ để thực hiện thao tác");
+        }
+        return ResponseDataConfiguration.error(HttpStatus.CONFLICT, "DATA_CONFLICT",
+                "Dữ liệu bị trùng lặp hoặc vi phạm ràng buộc");
+    }
+
     // ===== 500: lỗi chưa lường trước. Chi tiết chỉ ghi log, không trả ra client =====
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ResponseData<Object>> handleAll(Exception ex) {
@@ -125,6 +168,30 @@ public class GlobalExceptionHandler {
 
     private static ResponseEntity<ResponseData<Object>> badRequest(String message) {
         return ResponseDataConfiguration.error(HttpStatus.BAD_REQUEST, VALIDATION_ERROR, message);
+    }
+
+    private static Map<String, String> toErrorDetail(ObjectError error) {
+        Map<String, String> item = new LinkedHashMap<>();
+        String field = error instanceof FieldError fieldError ? fieldError.getField() : error.getObjectName();
+        String message = error instanceof FieldError fieldError && fieldError.isBindingFailure()
+                ? "Trường " + fieldError.getField() + " sai kiểu dữ liệu"
+                : (StringUtils.isNotBlank(error.getDefaultMessage())
+                        ? error.getDefaultMessage()
+                        : "Trường " + field + " không hợp lệ");
+        item.put("field", field);
+        item.put("message", message);
+        return item;
+    }
+
+    private static Map<String, String> toViolationDetail(ConstraintViolation<?> violation) {
+        Map<String, String> item = new LinkedHashMap<>();
+        String field = violation.getPropertyPath() != null ? violation.getPropertyPath().toString() : "";
+        String message = StringUtils.isNotBlank(violation.getMessage())
+                ? violation.getMessage()
+                : "Giá trị không hợp lệ";
+        item.put("field", field);
+        item.put("message", message);
+        return item;
     }
 
     private static String firstMessage(List<? extends MessageSourceResolvable> errors) {

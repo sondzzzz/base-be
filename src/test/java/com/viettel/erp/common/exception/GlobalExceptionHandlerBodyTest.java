@@ -54,10 +54,12 @@ class GlobalExceptionHandlerBodyTest {
         send("{\"itemCode\":\" \"}")
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"))
-                .andExpect(jsonPath("$.errorMessage").value("Thiếu mã mặt hàng"));
+                .andExpect(jsonPath("$.errorMessage").value("Thiếu mã mặt hàng"))
+                .andExpect(jsonPath("$.content[0].field").value("itemCode"));
         send("{\"itemCode\":\"A\",\"lines\":[{}]}")
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.errorMessage").value("Thiếu mã sản phẩm"));
+                .andExpect(jsonPath("$.errorMessage").value("Thiếu mã sản phẩm"))
+                .andExpect(jsonPath("$.content[0].field").value("lines[0].productId"));
         send("{\"itemCode\":\"A\",\"quantity\":1}")
                 .andExpect(status().isOk());
     }
